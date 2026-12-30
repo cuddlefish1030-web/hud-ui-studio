@@ -1,0 +1,14 @@
+{
+  "name": "hud-uiux-kit",
+  "displayName": "HUD & Floating Window UI/UX Kit",
+  "version": "1.0.0",
+  "author": "cuddlefish1030-web",
+  "repository": "https://github.com/cuddlefish1030-web/hud-ui-studio",
+  "description": "Design and build floating windows, whole-HUD overlays, labeled anatomy blueprints, and Z-layer spatial layouts with Gemini.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Design a whole-HUD layout with a labeled visual anatomy diagram first",
+    "Create a draggable, resizable floating panel with Mini Pill and Edge Dock states",
+    "Audit my HUD Z-index layers, safe margins, and focus-mode collapse behavior"
+  ]
+}
