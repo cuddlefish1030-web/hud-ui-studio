@@ -9,17 +9,22 @@ import {
   Layers,
   Lock,
   Mic,
+  Monitor,
   Palette,
   Pin,
   Radar,
   RotateCcw,
   Sliders,
+  Smartphone,
   Sparkles,
   Tag,
   Unlock,
+  Zap,
 } from 'lucide-react';
 import { CommandPalette } from './components/CommandPalette';
 import { FloatingWindow } from './components/FloatingWindow';
+import { VanellopeHud } from './components/VanellopeHud';
+import './styles/vanellope-hud.css';
 import {
   DockSide,
   FloatingBounds,
@@ -28,29 +33,39 @@ import {
   HudTheme,
   HudToast,
   NoteItem,
+  PALETTE_OPTIONS,
+  PlatformMotion,
+  SPRING_CURVES,
+  SpringPreset,
   WindowDisplayState,
   Z_LAYERS,
 } from './types/hud';
 
-const STORAGE_KEY = 'hud-ui-studio:v1';
+const STORAGE_KEY = 'hud-ui-studio:v3';
 
 const DEFAULT_NOTES: NoteItem[] = [
   { id: '1', text: 'Clamp panel within 16px safe perimeter', done: true },
   { id: '2', text: 'Drag header to screen edge to snap-dock', done: false },
-  { id: '3', text: 'Press L to inspect all HUD Z-layers', done: false },
+  { id: '3', text: 'Switch PC SwiftUI vs Android + Palettes', done: false },
 ];
 
 function getDefaultBounds(): FloatingBounds {
   const width = 324;
-  const height = 286;
+  const height = 312;
   const x = Math.max(HUD_METRICS.safeMargin, window.innerWidth - width - 28);
-  const y = 96;
+  const y = 112;
   return { x, y, width, height };
 }
 
 export function App() {
+  const [experience, setExperience] = useState<'vanellope' | 'studio'>('vanellope');
   const [mode, setMode] = useState<HudMode>('workspace');
   const [theme, setTheme] = useState<HudTheme>('obsidian');
+  const [platform, setPlatform] = useState<PlatformMotion>('pc-swiftui');
+  const [spring, setSpring] = useState<SpringPreset>('bouncy');
+  const [auroraOn, setAuroraOn] = useState(true);
+  const [studioPopoverOpen, setStudioPopoverOpen] = useState(false);
+
   const [displayState, setDisplayState] = useState<WindowDisplayState>('expanded');
   const [dockSide, setDockSide] = useState<DockSide>('right');
   const [pinned, setPinned] = useState(true);
@@ -62,7 +77,7 @@ export function App() {
   const [elapsedSec, setElapsedSec] = useState(134);
   const [notes, setNotes] = useState<NoteItem[]>(DEFAULT_NOTES);
   const [toasts, setToasts] = useState<HudToast[]>([
-    { id: 'init', message: 'HUD ready · Drag panel or press ⌘K', tone: 'success' },
+    { id: 'init', message: 'SwiftUI + Android Springs & 6 Palettes live', tone: 'success' },
   ]);
 
   const [bounds, setBounds] = useState<FloatingBounds>(() => {
@@ -93,17 +108,40 @@ export function App() {
     }, 3200);
   }, []);
 
-  // Sync theme attribute on root
+  // Sync theme, platform motion, and spring physics CSS tokens on root
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+    const root = document.documentElement;
+    root.setAttribute('data-theme', theme);
+    root.setAttribute('data-platform', platform);
+    const curveSpec = SPRING_CURVES[spring];
+    root.style.setProperty('--hud-spring', curveSpec.curve);
+    root.style.setProperty('--hud-spring-duration', curveSpec.duration);
+  }, [theme, platform, spring]);
+
+  // Android Material Expressive ripple wave on button clicks
+  useEffect(() => {
+    if (platform !== 'android-expressive') return;
+    const onPointerDown = (e: PointerEvent) => {
+      const btn = (e.target as HTMLElement | null)?.closest('.hud-btn') as HTMLElement | null;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const ripple = document.createElement('span');
+      ripple.className = 'hud-ripple';
+      ripple.style.left = `${e.clientX - rect.left}px`;
+      ripple.style.top = `${e.clientY - rect.top}px`;
+      btn.appendChild(ripple);
+      window.setTimeout(() => ripple.remove(), 540);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [platform]);
 
   // Persist floating window bounds
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(bounds));
     } catch {
-      // ignore storage quota errors
+      // ignore
     }
   }, [bounds]);
 
@@ -136,6 +174,7 @@ export function App() {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setStudioPopoverOpen(false);
         setPaletteOpen((v) => !v);
         return;
       }
@@ -163,6 +202,8 @@ export function App() {
       if (e.key === 'Escape') {
         if (paletteOpen) {
           setPaletteOpen(false);
+        } else if (studioPopoverOpen) {
+          setStudioPopoverOpen(false);
         } else if (displayState === 'expanded' && !typing) {
           setDisplayState('pill');
         }
@@ -170,13 +211,48 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [displayState, paletteOpen, pushToast]);
+  }, [displayState, paletteOpen, pushToast, studioPopoverOpen]);
 
   const formattedTime = useMemo(() => {
     const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
     const ss = String(elapsedSec % 60).padStart(2, '0');
     return `${mm}:${ss}`;
   }, [elapsedSec]);
+
+  const activePalette = useMemo(
+    () => PALETTE_OPTIONS.find((p) => p.id === theme) ?? PALETTE_OPTIONS[0],
+    [theme],
+  );
+
+  const handleSetTheme = useCallback(
+    (next: HudTheme) => {
+      setTheme(next);
+      const match = PALETTE_OPTIONS.find((p) => p.id === next);
+      pushToast(`Palette: ${match?.label ?? next}`, 'success');
+    },
+    [pushToast],
+  );
+
+  const handleSetPlatform = useCallback(
+    (next: PlatformMotion) => {
+      setPlatform(next);
+      pushToast(
+        next === 'pc-swiftui'
+          ? 'PC · SwiftUI spring glass activated'
+          : 'Android · Expressive ripple & bubble activated',
+        'success',
+      );
+    },
+    [pushToast],
+  );
+
+  const handleSetSpring = useCallback(
+    (next: SpringPreset) => {
+      setSpring(next);
+      pushToast(`Spring physics: ${SPRING_CURVES[next].label} (${SPRING_CURVES[next].duration})`);
+    },
+    [pushToast],
+  );
 
   const handleResetLayout = useCallback(() => {
     const next = getDefaultBounds();
@@ -192,7 +268,13 @@ export function App() {
     const payload = {
       project: 'hud-ui-studio',
       mode,
-      theme,
+      palette: activePalette,
+      platformMotion: platform,
+      springPhysics: {
+        preset: spring,
+        ...SPRING_CURVES[spring],
+      },
+      auroraGlass: auroraOn,
       zLayers: Z_LAYERS,
       metrics: HUD_METRICS,
       floatingWindow: {
@@ -207,32 +289,61 @@ export function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `hud-design-tokens-${mode}.json`;
+    a.download = `hud-tokens-${theme}-${platform}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    pushToast('Exported HUD design tokens JSON', 'success');
-  }, [bounds, displayState, dockSide, ghostMode, mode, pinned, pushToast, theme]);
+    pushToast('Exported HUD design & spring tokens JSON', 'success');
+  }, [
+    activePalette,
+    auroraOn,
+    bounds,
+    displayState,
+    dockSide,
+    ghostMode,
+    mode,
+    pinned,
+    platform,
+    pushToast,
+    spring,
+    theme,
+  ]);
 
   const cycleTheme = () => {
-    const order: HudTheme[] = ['obsidian', 'tactical', 'daylight'];
-    const next = order[(order.indexOf(theme) + 1) % order.length];
-    setTheme(next);
-    pushToast(`Theme switched to ${next}`);
+    const idx = PALETTE_OPTIONS.findIndex((p) => p.id === theme);
+    const next = PALETTE_OPTIONS[(idx + 1) % PALETTE_OPTIONS.length];
+    handleSetTheme(next.id);
   };
+
+  if (experience === 'vanellope') {
+    return <VanellopeHud onOpenStudio={() => setExperience('studio')} />;
+  }
 
   return (
     <div className="hud-viewport">
+      {/* Ambient Aurora Mesh Layer (refracts behind frosted glass) */}
+      {auroraOn && (
+        <div className="hud-aurora-layer" aria-hidden="true">
+          <div className="hud-aurora-orb orb-a" />
+          <div className="hud-aurora-orb orb-b" />
+          <div className="hud-aurora-orb orb-c" />
+        </div>
+      )}
+
       {/* 8. Safe Clamping Perimeter Rim */}
       <div className={`hud-safe-rim ${showLabels ? 'labeled' : ''}`}>
         {showLabels && (
-          <span className="hud-zone-badge" style={{ bottom: 10, right: 12 }}>
+          <span className="hud-zone-badge" style={{ bottom: 10, left: 14 }}>
             8 · Safe Clamp Rim <span className="z-pill">16px</span>
           </span>
         )}
       </div>
 
       {/* 3. Protected Central Focus Stage (z:0) */}
-      <main className={`hud-focus-stage ${showLabels ? 'labeled' : ''}`}>
+      <main
+        className={`hud-focus-stage ${showLabels ? 'labeled' : ''} ${
+          mode !== 'focus' && displayState === 'expanded' ? 'with-side-panel' : ''
+        }`}
+      >
         {showLabels && (
           <span className="hud-zone-badge" style={{ top: -12, left: 16 }}>
             3 · {mode === 'overlay' ? 'Protected Sightline' : 'Focus Canvas'}{' '}
@@ -242,7 +353,7 @@ export function App() {
 
         {mode === 'overlay' ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-            <Crosshair size={44} style={{ color: 'var(--hud-primary)', opacity: 0.65 }} />
+            <Crosshair size={44} style={{ color: 'var(--hud-primary)', opacity: 0.72 }} />
             <div style={{ fontSize: 15, fontWeight: 600 }}>Protected Center Sightline</div>
             <p style={{ margin: 0, maxWidth: 360, fontSize: 12.5, color: 'var(--hud-muted)', lineHeight: 1.55 }}>
               Keep the central focal cone clear of persistent HUD elements. Toggle{' '}
@@ -250,13 +361,13 @@ export function App() {
             </p>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, width: '100%' }}>
             <span
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                padding: '4px 10px',
+                padding: '4px 11px',
                 borderRadius: 999,
                 background: 'var(--hud-primary-soft)',
                 color: 'var(--hud-primary)',
@@ -264,25 +375,129 @@ export function App() {
                 fontWeight: 600,
               }}
             >
-              <Sparkles size={13} /> HUD UI/UX Design Studio
+              <Sparkles size={13} />{' '}
+              {platform === 'pc-swiftui' ? 'PC · SwiftUI Spring Glass' : 'Android · Expressive Ripple HUD'}
             </span>
+
             <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, letterSpacing: '-0.02em' }}>
               {mode === 'focus' ? '95% Open Focus Stage' : 'Protected Primary Workspace'}
             </h1>
-            <p style={{ margin: 0, maxWidth: 420, fontSize: 13, color: 'var(--hud-muted)', lineHeight: 1.6 }}>
-              Drag the floating window to any corner or screen edge to snap-dock, resize from the
-              bottom-right handle, collapse into a Mini Pill, or press <span className="hud-kbd">L</span>{' '}
-              to toggle visual zone labels.
+
+            <p style={{ margin: 0, maxWidth: 420, fontSize: 12.5, color: 'var(--hud-muted)', lineHeight: 1.55 }}>
+              Test live spring transitions across PC &amp; Android styles, swap palettes below, drag
+              the floating panel to snap-dock, or press <span className="hud-kbd">L</span> to toggle labels.
             </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 4 }}>
-              <button type="button" className="hud-btn primary" onClick={() => setPaletteOpen(true)}>
-                <Command size={14} /> Open ⌘K Commands
+
+            {/* Quick Interactive Platform + Spring Strip */}
+            <div
+              className="hud-glass"
+              style={{
+                display: 'inline-flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4,
+                padding: '5px 7px',
+                borderRadius: 'var(--hud-radius-card)',
+              }}
+            >
+              <button
+                type="button"
+                className={`hud-btn ${platform === 'pc-swiftui' ? 'active' : ''}`}
+                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                onClick={() => handleSetPlatform('pc-swiftui')}
+              >
+                <Monitor size={12} /> PC SwiftUI
+              </button>
+              <button
+                type="button"
+                className={`hud-btn ${platform === 'android-expressive' ? 'active' : ''}`}
+                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                onClick={() => handleSetPlatform('android-expressive')}
+              >
+                <Smartphone size={12} /> Android
+              </button>
+              <span style={{ width: 1, height: 16, background: 'var(--hud-border)', margin: '0 2px' }} />
+              {(['bouncy', 'snappy', 'smooth'] as SpringPreset[]).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`hud-btn ${spring === preset ? 'active' : ''}`}
+                  style={{ padding: '4px 7px', fontSize: 11.5 }}
+                  onClick={() => handleSetSpring(preset)}
+                >
+                  <Zap size={11} /> {SPRING_CURVES[preset].label}
+                </button>
+              ))}
+            </div>
+
+            {/* Live 6-Color Palette Swatch Row */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                gap: 8,
+                width: 'min(430px, 100%)',
+              }}
+            >
+              {PALETTE_OPTIONS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`hud-swatch-card ${theme === p.id ? 'active' : ''}`}
+                  onClick={() => handleSetTheme(p.id)}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+                    <span
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: 99,
+                        background: p.swatches[1],
+                        border: '1.5px solid rgba(255,255,255,0.35)',
+                      }}
+                    />
+                    <span
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: 99,
+                        marginLeft: -5,
+                        background: p.swatches[2],
+                        border: '1.5px solid rgba(255,255,255,0.35)',
+                      }}
+                    />
+                  </span>
+                  <span style={{ minWidth: 0, overflow: 'hidden' }}>
+                    <span
+                      style={{
+                        display: 'block',
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {p.label.split(' ')[0]}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
+              <button type="button" className="hud-btn primary" onClick={() => setExperience('vanellope')}>
+                <Sparkles size={14} /> Vanellope Visor HUD
+              </button>
+              <button type="button" className="hud-btn" onClick={() => setPaletteOpen(true)}>
+                <Command size={14} /> ⌘K Commands
               </button>
               <button type="button" className="hud-btn" onClick={handleExportTokens}>
-                <Download size={14} /> Export Tokens JSON
+                <Download size={14} /> Export Tokens
               </button>
               <button type="button" className="hud-btn" onClick={handleResetLayout}>
-                <RotateCcw size={14} /> Reset Layout
+                <RotateCcw size={14} /> Reset
               </button>
             </div>
           </div>
@@ -299,17 +514,20 @@ export function App() {
             top: 22,
             left: '50%',
             transform: 'translateX(-50%)',
-            height: mode === 'focus' ? 32 : 40,
+            height: mode === 'focus' ? 34 : 42,
             padding: mode === 'focus' ? '0 14px' : '0 10px 0 14px',
             borderRadius: 999,
             display: 'inline-flex',
             alignItems: 'center',
-            gap: 10,
+            gap: 8,
           }}
         >
           {showLabels && (
-            <span className="hud-zone-badge" style={{ top: -12, right: -12 }}>
-              1 · {mode === 'overlay' ? 'Telemetry Bar' : mode === 'focus' ? 'Slim Notch' : 'Command Pill'}{' '}
+            <span
+              className="hud-zone-badge"
+              style={{ right: 'calc(100% + 10px)', top: '50%', transform: 'translateY(-50%)' }}
+            >
+              1 · {mode === 'overlay' ? 'Telemetry Bar' : mode === 'focus' ? 'Dynamic Notch' : 'Command Pill'}{' '}
               <span className="z-pill">z:{Z_LAYERS.perimeterHud}</span>
             </span>
           )}
@@ -328,7 +546,7 @@ export function App() {
                 style={{ padding: '2px 8px', fontSize: 11.5 }}
                 onClick={() => setMode('workspace')}
               >
-                Expand HUD
+                Expand
               </button>
             </>
           ) : mode === 'overlay' ? (
@@ -337,6 +555,14 @@ export function App() {
                 60 FPS · 14ms
               </span>
               <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--hud-success)' }}>LIVE</span>
+              <button
+                type="button"
+                className={`hud-btn hud-icon-btn ${studioPopoverOpen ? 'active' : ''}`}
+                title="Palette & Motion Studio"
+                onClick={() => setStudioPopoverOpen((v) => !v)}
+              >
+                <Palette size={14} />
+              </button>
               <button type="button" className="hud-btn" onClick={() => setPaletteOpen(true)}>
                 <span className="hud-kbd">⌘K</span>
               </button>
@@ -356,11 +582,21 @@ export function App() {
               </button>
               <button
                 type="button"
-                className="hud-btn hud-icon-btn"
-                title="Cycle HUD theme"
-                onClick={cycleTheme}
+                className={`hud-btn hud-icon-btn ${studioPopoverOpen ? 'active' : ''}`}
+                title="Open Color Palette & Motion Popover"
+                onClick={() => setStudioPopoverOpen((v) => !v)}
               >
                 <Palette size={14} />
+              </button>
+              <button
+                type="button"
+                className="hud-btn hud-icon-btn"
+                title={`Switch platform (currently ${platform === 'pc-swiftui' ? 'PC SwiftUI' : 'Android'})`}
+                onClick={() =>
+                  handleSetPlatform(platform === 'pc-swiftui' ? 'android-expressive' : 'pc-swiftui')
+                }
+              >
+                {platform === 'pc-swiftui' ? <Monitor size={14} /> : <Smartphone size={14} />}
               </button>
             </>
           )}
@@ -372,7 +608,7 @@ export function App() {
             type="button"
             title="Reveal HUD tools"
             onClick={() => setMode('workspace')}
-            className="hud-glass hud-interactive"
+            className="hud-glass hud-interactive hud-anim-dock-left"
             style={{
               position: 'fixed',
               left: 0,
@@ -397,14 +633,14 @@ export function App() {
           </button>
         ) : mode === 'overlay' ? (
           <aside
-            className={`hud-glass hud-interactive ${clickThrough ? 'hud-clickthrough' : ''}`}
+            className={`hud-glass hud-interactive hud-anim-pop ${clickThrough ? 'hud-clickthrough' : ''}`}
             style={{
               position: 'fixed',
               left: 24,
               top: 94,
-              width: 204,
+              width: 210,
               padding: 12,
-              borderRadius: 12,
+              borderRadius: 'var(--hud-radius-card)',
               display: 'flex',
               flexDirection: 'column',
               gap: 8,
@@ -419,22 +655,22 @@ export function App() {
               <Activity size={13} style={{ color: 'var(--hud-primary)' }} /> Live Telemetry Feed
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--hud-muted)', display: 'grid', gap: 5 }}>
-              <div>• Viewport clamped: 16px safe rim</div>
-              <div>• Z-stack active: 5 isolated layers</div>
+              <div>• Motion: {platform === 'pc-swiftui' ? 'SwiftUI Spring' : 'Android Ripple'}</div>
+              <div>• Spring: {SPRING_CURVES[spring].label} ({SPRING_CURVES[spring].duration})</div>
               <div>• Pointer lock: {clickThrough ? 'ON (passthrough)' : 'OFF (edit)'}</div>
             </div>
           </aside>
         ) : (
           <aside
             aria-label="Left Edge Tool Rail"
-            className="hud-glass hud-interactive"
+            className="hud-glass hud-interactive hud-anim-dock-left"
             style={{
               position: 'fixed',
               left: 24,
               top: '50%',
               transform: 'translateY(-50%)',
               padding: 8,
-              borderRadius: 14,
+              borderRadius: 'var(--hud-radius-panel)',
               display: 'flex',
               flexDirection: 'column',
               gap: 6,
@@ -472,7 +708,7 @@ export function App() {
             <button
               type="button"
               className="hud-btn hud-icon-btn"
-              title="Cycle Theme"
+              title="Next Color Palette"
               onClick={cycleTheme}
             >
               <Sliders size={16} />
@@ -483,14 +719,14 @@ export function App() {
         {/* 5 (Overlay mode): Corner Radar / PiP */}
         {mode === 'overlay' && (
           <div
-            className={`hud-glass hud-interactive ${clickThrough ? 'hud-clickthrough' : ''}`}
+            className={`hud-glass hud-interactive hud-anim-pop ${clickThrough ? 'hud-clickthrough' : ''}`}
             style={{
               position: 'fixed',
               right: 24,
               top: 24,
               width: 112,
               height: 82,
-              borderRadius: 12,
+              borderRadius: 'var(--hud-radius-card)',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
@@ -503,7 +739,7 @@ export function App() {
                 5 · Corner Radar <span className="z-pill">z:{Z_LAYERS.passiveFeed}</span>
               </span>
             )}
-            <Radar size={28} style={{ color: 'var(--hud-primary)' }} />
+            <Radar size={28} className="hud-radar-spin" style={{ color: 'var(--hud-primary)' }} />
             <span style={{ fontSize: 11, fontFamily: 'monospace', color: 'var(--hud-muted)' }}>
               NORTH · 004°
             </span>
@@ -511,76 +747,83 @@ export function App() {
         )}
 
         {/* 4. Bottom Quick-Action Dock / Hotkey Strip */}
-        <nav
-          aria-label="HUD Quick Dock"
-          className="hud-glass hud-interactive"
+        <div
+          className="hud-interactive"
           style={{
             position: 'fixed',
             bottom: 22,
             left: '50%',
             transform: 'translateX(-50%)',
-            padding: '5px 8px',
-            borderRadius: 999,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 4,
             maxWidth: 'calc(100vw - 40px)',
-            overflowX: 'auto',
           }}
         >
           {showLabels && (
-            <span className="hud-zone-badge" style={{ top: -24, left: 10 }}>
+            <span className="hud-zone-badge" style={{ top: -25, left: 10 }}>
               4 · Quick Dock <span className="z-pill">z:{Z_LAYERS.perimeterHud}</span>
             </span>
           )}
-          <button
-            type="button"
-            className={`hud-btn ${mode === 'workspace' ? 'active' : ''}`}
-            onClick={() => setMode('workspace')}
-          >
-            Workspace
-          </button>
-          <button
-            type="button"
-            className={`hud-btn ${mode === 'overlay' ? 'active' : ''}`}
-            onClick={() => setMode('overlay')}
-          >
-            Overlay HUD
-          </button>
-          <button
-            type="button"
-            className={`hud-btn ${mode === 'focus' ? 'active' : ''}`}
-            onClick={() => setMode(mode === 'focus' ? 'workspace' : 'focus')}
-          >
-            Focus <span className="hud-kbd">Alt+H</span>
-          </button>
-          <button
-            type="button"
-            className={`hud-btn ${showLabels ? 'active' : ''}`}
-            onClick={() => setShowLabels((v) => !v)}
-          >
-            Labels <span className="hud-kbd">L</span>
-          </button>
-          <button
-            type="button"
-            className={`hud-btn ${pinned ? 'active' : ''}`}
-            onClick={() => setPinned((v) => !v)}
-            title="Pin floating window on top"
-          >
-            <Pin size={13} />
-          </button>
-          <button
-            type="button"
-            className={`hud-btn ${clickThrough ? 'active' : ''}`}
-            onClick={() => {
-              setClickThrough((v) => !v);
-              pushToast(!clickThrough ? 'Click-through lock enabled' : 'HUD unlocked', 'warning');
+          <nav
+            aria-label="HUD Quick Dock"
+            className="hud-glass hud-scroll"
+            style={{
+              padding: '5px 8px',
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              maxWidth: '100%',
+              overflowX: 'auto',
             }}
-            title="Toggle click-through lock (Alt+Z)"
           >
-            {clickThrough ? <Lock size={13} /> : <Unlock size={13} />}
-          </button>
-        </nav>
+            <button
+              type="button"
+              className={`hud-btn ${mode === 'workspace' ? 'active' : ''}`}
+              onClick={() => setMode('workspace')}
+            >
+              Workspace
+            </button>
+            <button
+              type="button"
+              className={`hud-btn ${mode === 'overlay' ? 'active' : ''}`}
+              onClick={() => setMode('overlay')}
+            >
+              Overlay HUD
+            </button>
+            <button
+              type="button"
+              className={`hud-btn ${mode === 'focus' ? 'active' : ''}`}
+              onClick={() => setMode(mode === 'focus' ? 'workspace' : 'focus')}
+            >
+              Focus <span className="hud-kbd">Alt+H</span>
+            </button>
+            <button
+              type="button"
+              className={`hud-btn ${showLabels ? 'active' : ''}`}
+              onClick={() => setShowLabels((v) => !v)}
+            >
+              Labels <span className="hud-kbd">L</span>
+            </button>
+            <button
+              type="button"
+              className={`hud-btn ${pinned ? 'active' : ''}`}
+              onClick={() => setPinned((v) => !v)}
+              title="Pin floating window on top"
+            >
+              <Pin size={13} />
+            </button>
+            <button
+              type="button"
+              className={`hud-btn ${clickThrough ? 'active' : ''}`}
+              onClick={() => {
+                setClickThrough((v) => !v);
+                pushToast(!clickThrough ? 'Click-through lock enabled' : 'HUD unlocked', 'warning');
+              }}
+              title="Toggle click-through lock (Alt+Z)"
+            >
+              {clickThrough ? <Lock size={13} /> : <Unlock size={13} />}
+            </button>
+          </nav>
+        </div>
       </div>
 
       {/* LAYER 2: Primary Floating Window + Secondary Mini PiP Pill (z:200-210) */}
@@ -588,6 +831,7 @@ export function App() {
         bounds={bounds}
         displayState={displayState}
         dockSide={dockSide}
+        platform={platform}
         pinned={pinned}
         ghostMode={ghostMode || mode === 'focus'}
         clickThrough={clickThrough}
@@ -622,13 +866,13 @@ export function App() {
           setTimerRunning((v) => !v);
           pushToast(!timerRunning ? 'Live session timer resumed' : 'Live session timer paused');
         }}
-        className={`hud-glass hud-interactive ${clickThrough ? 'hud-clickthrough' : ''}`}
+        className={`hud-glass hud-interactive hud-anim-pill ${clickThrough ? 'hud-clickthrough' : ''}`}
         style={{
           position: 'fixed',
           right: 24,
           bottom: 24,
           zIndex: Z_LAYERS.floatingWindow,
-          height: 38,
+          height: platform === 'android-expressive' ? 42 : 38,
           padding: '0 14px',
           borderRadius: 999,
           display: 'inline-flex',
@@ -668,15 +912,16 @@ export function App() {
           {toasts.map((toast, idx) => (
             <div
               key={toast.id}
-              className="hud-glass"
+              className="hud-glass hud-anim-toast"
               style={{
                 position: 'relative',
-                padding: '8px 12px',
-                borderRadius: 10,
+                padding: '9px 13px 11px',
+                borderRadius: 'var(--hud-radius-card)',
                 fontSize: 12,
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 8,
+                overflow: 'visible',
               }}
             >
               {showLabels && idx === 0 && (
@@ -698,8 +943,118 @@ export function App() {
                 }}
               />
               <span>{toast.message}</span>
+              <span className="hud-toast-bar" />
             </div>
           ))}
+        </div>
+      )}
+
+      {/* LAYER 3.5: Top-Level Color Palette & Spring Motion Popover (z:360, above floating panels) */}
+      {studioPopoverOpen && (
+        <div
+          className="hud-elevated hud-interactive hud-anim-popover"
+          style={{
+            position: 'fixed',
+            top: 72,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            width: 'min(360px, calc(100vw - 32px))',
+            padding: 12,
+            borderRadius: 'var(--hud-radius-panel)',
+            zIndex: Z_LAYERS.blueprintLabels + 10,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: 12, fontWeight: 700 }}>Color Palettes &amp; Spring Motion</span>
+            <button
+              type="button"
+              className={`hud-btn ${auroraOn ? 'active' : ''}`}
+              style={{ padding: '3px 8px', fontSize: 11 }}
+              onClick={() => setAuroraOn((v) => !v)}
+            >
+              <Sparkles size={11} /> Aurora {auroraOn ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+            {PALETTE_OPTIONS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`hud-swatch-card ${theme === p.id ? 'active' : ''}`}
+                onClick={() => handleSetTheme(p.id)}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+                  <span
+                    style={{
+                      width: 15,
+                      height: 15,
+                      borderRadius: 99,
+                      background: p.swatches[1],
+                      border: '1.5px solid rgba(255,255,255,0.35)',
+                    }}
+                  />
+                  <span
+                    style={{
+                      width: 15,
+                      height: 15,
+                      borderRadius: 99,
+                      marginLeft: -5,
+                      background: p.swatches[2],
+                      border: '1.5px solid rgba(255,255,255,0.35)',
+                    }}
+                  />
+                </span>
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 11.5, fontWeight: 600 }}>{p.label}</span>
+                  <span style={{ display: 'block', fontSize: 10.5, color: 'var(--hud-muted)' }}>
+                    {p.subtitle}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+              paddingTop: 6,
+              borderTop: '1px solid var(--hud-border)',
+            }}
+          >
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button
+                type="button"
+                className={`hud-btn ${platform === 'pc-swiftui' ? 'active' : ''}`}
+                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                onClick={() => handleSetPlatform('pc-swiftui')}
+              >
+                <Monitor size={12} /> PC SwiftUI
+              </button>
+              <button
+                type="button"
+                className={`hud-btn ${platform === 'android-expressive' ? 'active' : ''}`}
+                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                onClick={() => handleSetPlatform('android-expressive')}
+              >
+                <Smartphone size={12} /> Android
+              </button>
+            </div>
+            <button
+              type="button"
+              className="hud-btn"
+              style={{ padding: '4px 8px', fontSize: 11 }}
+              onClick={() => setStudioPopoverOpen(false)}
+            >
+              Done
+            </button>
+          </div>
         </div>
       )}
 
@@ -708,7 +1063,9 @@ export function App() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         onSetMode={setMode}
-        onSetTheme={setTheme}
+        onSetTheme={handleSetTheme}
+        onSetPlatform={handleSetPlatform}
+        onSetSpring={handleSetSpring}
         onToggleLabels={() => setShowLabels((v) => !v)}
         onToggleGhost={() => setGhostMode((v) => !v)}
         onToggleClickThrough={() => setClickThrough((v) => !v)}

@@ -17,14 +17,17 @@ import {
   FloatingBounds,
   HUD_METRICS,
   NoteItem,
+  PlatformMotion,
   WindowDisplayState,
   Z_LAYERS,
 } from '../types/hud';
+import { clampFloatingBounds, detectSnapEdge } from '../utils/clampBounds';
 
 interface FloatingWindowProps {
   bounds: FloatingBounds;
   displayState: WindowDisplayState;
   dockSide: DockSide;
+  platform: PlatformMotion;
   pinned: boolean;
   ghostMode: boolean;
   clickThrough: boolean;
@@ -42,20 +45,14 @@ interface FloatingWindowProps {
 }
 
 function clampBounds(next: FloatingBounds): FloatingBounds {
-  const m = HUD_METRICS.safeMargin;
-  const maxW = Math.min(HUD_METRICS.maxWidth, Math.max(HUD_METRICS.minWidth, window.innerWidth - m * 2));
-  const maxH = Math.min(HUD_METRICS.maxHeight, Math.max(HUD_METRICS.minHeight, window.innerHeight - m * 2));
-  const width = Math.max(HUD_METRICS.minWidth, Math.min(next.width, maxW));
-  const height = Math.max(HUD_METRICS.minHeight, Math.min(next.height, maxH));
-  const x = Math.max(m, Math.min(next.x, window.innerWidth - width - m));
-  const y = Math.max(m, Math.min(next.y, window.innerHeight - height - m));
-  return { x, y, width, height };
+  return clampFloatingBounds(next, { width: window.innerWidth, height: window.innerHeight });
 }
 
 export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   bounds,
   displayState,
   dockSide,
+  platform,
   pinned,
   ghostMode,
   clickThrough,
@@ -72,8 +69,10 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   onToast,
 }) => {
   const [draft, setDraft] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
   const [snapPreview, setSnapPreview] = useState<DockSide | null>(null);
   const [pillPos, setPillPos] = useState<{ x: number; y: number } | null>(null);
+
   const dragOrigin = useRef<{
     pointerX: number;
     pointerY: number;
@@ -90,11 +89,13 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   } | null>(null);
 
   const pendingCount = notes.filter((n) => !n.done).length;
+  const isAndroid = platform === 'android-expressive';
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (clickThrough) return;
     if ((e.target as HTMLElement).closest('button')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDragging(true);
     dragOrigin.current = {
       pointerX: e.clientX,
       pointerY: e.clientY,
@@ -118,13 +119,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     const clamped = clampBounds({ ...bounds, x: rawX, y: rawY });
     onBoundsChange(clamped);
 
-    if (rawX <= HUD_METRICS.snapThreshold) {
-      setSnapPreview('left');
-    } else if (rawX + bounds.width >= window.innerWidth - HUD_METRICS.snapThreshold) {
-      setSnapPreview('right');
-    } else {
-      setSnapPreview(null);
-    }
+    setSnapPreview(detectSnapEdge(rawX, bounds.width, window.innerWidth));
   };
 
   const handleHeaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -132,8 +127,9 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
-      // ignore if capture already released
+      // ignore
     }
+    setIsDragging(false);
     if (snapPreview) {
       onDockSideChange(snapPreview);
       onDisplayStateChange('docked');
@@ -194,7 +190,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     if (Math.hypot(dx, dy) >= HUD_METRICS.clickDragThreshold) {
       origin.moved = true;
       const m = HUD_METRICS.safeMargin;
-      const x = Math.max(m, Math.min(origin.startX + dx, window.innerWidth - 208 - m));
+      const x = Math.max(m, Math.min(origin.startX + dx, window.innerWidth - 216 - m));
       const y = Math.max(m, Math.min(origin.startY + dy, window.innerHeight - 48 - m));
       setPillPos({ x, y });
     }
@@ -228,10 +224,11 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   if (displayState === 'pill') {
     const style: React.CSSProperties = pillPos
       ? { left: pillPos.x, top: pillPos.y, zIndex }
-      : { right: 20, bottom: 88, zIndex };
+      : { right: 24, bottom: 92, zIndex };
 
     return (
       <div
+        key="state-pill"
         role="button"
         tabIndex={0}
         aria-label="Expand floating panel"
@@ -244,18 +241,19 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
             onDisplayStateChange('expanded');
           }
         }}
-        className={`hud-elevated hud-interactive ${ghostMode ? 'hud-floating-ghost' : ''} ${clickThrough ? 'hud-clickthrough' : ''}`}
+        className={`hud-elevated hud-interactive hud-anim-pill ${ghostMode ? 'hud-floating-ghost' : ''} ${clickThrough ? 'hud-clickthrough' : ''}`}
         style={{
           position: 'fixed',
           ...style,
           display: 'inline-flex',
           alignItems: 'center',
           gap: 10,
-          height: 44,
-          padding: '0 14px',
+          height: isAndroid ? 48 : 44,
+          padding: isAndroid ? '0 16px' : '0 14px',
           borderRadius: 999,
           cursor: 'grab',
           userSelect: 'none',
+          borderColor: pinned ? 'var(--hud-primary)' : 'var(--hud-border-strong)',
         }}
       >
         {showLabels && (
@@ -264,7 +262,9 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           </span>
         )}
         <span className="hud-pulse-dot" />
-        <span style={{ fontSize: 12.5, fontWeight: 600 }}>HUD Notes · {pendingCount} open</span>
+        <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+          {isAndroid ? 'Bubble' : 'HUD Notes'} · {pendingCount} open
+        </span>
         <Maximize2 size={14} style={{ color: 'var(--hud-primary)' }} />
       </div>
     );
@@ -274,16 +274,21 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     const isLeft = dockSide === 'left';
     return (
       <div
-        className={`hud-elevated hud-interactive ${ghostMode ? 'hud-floating-ghost' : ''} ${clickThrough ? 'hud-clickthrough' : ''}`}
+        key={`state-dock-${dockSide}`}
+        className={`hud-elevated hud-interactive ${
+          isLeft ? 'hud-anim-dock-left' : 'hud-anim-dock-right'
+        } ${ghostMode ? 'hud-floating-ghost' : ''} ${clickThrough ? 'hud-clickthrough' : ''}`}
         style={{
           position: 'fixed',
           top: '50%',
           transform: 'translateY(-50%)',
           [isLeft ? 'left' : 'right']: 0,
           zIndex,
-          width: 54,
+          width: isAndroid ? 58 : 54,
           padding: '12px 8px',
-          borderRadius: isLeft ? '0 14px 14px 0' : '14px 0 0 14px',
+          borderRadius: isLeft
+            ? '0 var(--hud-radius-panel) var(--hud-radius-panel) 0'
+            : 'var(--hud-radius-panel) 0 0 var(--hud-radius-panel)',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -291,15 +296,11 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         }}
       >
         {showLabels && (
-          <span
-            className="hud-zone-badge"
-            style={{ top: -26, [isLeft ? 'left' : 'right']: 4 }}
-          >
+          <span className="hud-zone-badge" style={{ top: -26, [isLeft ? 'left' : 'right']: 4 }}>
             6 · Edge Dock <span className="z-pill">z:{zIndex}</span>
           </span>
         )}
 
-        {/* Peek pull tab */}
         <button
           type="button"
           title="Undock & expand floating window"
@@ -311,9 +312,9 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
             transform: 'translateY(-50%)',
             [isLeft ? 'right' : 'left']: -18,
             width: 18,
-            height: 44,
+            height: 46,
             padding: 0,
-            borderRadius: isLeft ? '0 8px 8px 0' : '8px 0 0 8px',
+            borderRadius: isLeft ? '0 9px 9px 0' : '9px 0 0 9px',
           }}
         >
           <span
@@ -374,8 +375,9 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
       )}
 
       <section
+        key="state-expanded"
         aria-label="Floating Utility Window"
-        className={`hud-elevated hud-interactive ${ghostMode ? 'hud-floating-ghost' : ''} ${clickThrough ? 'hud-clickthrough' : ''}`}
+        className={`hud-elevated hud-interactive hud-anim-pop ${ghostMode ? 'hud-floating-ghost' : ''} ${clickThrough ? 'hud-clickthrough' : ''}`}
         style={{
           position: 'fixed',
           left: bounds.x,
@@ -383,11 +385,15 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           width: bounds.width,
           height: bounds.height,
           zIndex,
-          borderRadius: 14,
+          borderRadius: 'var(--hud-radius-panel)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'visible',
           borderColor: pinned ? 'var(--hud-primary)' : 'var(--hud-border-strong)',
+          transform: isDragging ? 'scale(1.018)' : 'scale(1)',
+          transition: isDragging
+            ? 'transform 160ms var(--hud-spring), box-shadow 160ms ease'
+            : 'transform 260ms var(--hud-spring), border-radius var(--hud-spring-duration) var(--hud-spring), border-color 220ms ease, opacity 220ms ease',
         }}
       >
         {showLabels && (
@@ -404,19 +410,38 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           onDoubleClick={() => onDisplayStateChange('pill')}
           title="Drag to move • Drag to screen edge to dock • Double-click to collapse"
           style={{
-            height: 40,
-            padding: '0 10px',
+            height: isAndroid ? 44 : 40,
+            padding: '0 12px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             background: 'var(--hud-header)',
             borderBottom: '1px solid var(--hud-border)',
-            borderRadius: '13px 13px 0 0',
-            cursor: 'grab',
+            borderTopLeftRadius: 'calc(var(--hud-radius-panel) - 1px)',
+            borderTopRightRadius: 'calc(var(--hud-radius-panel) - 1px)',
+            cursor: isDragging ? 'grabbing' : 'grab',
             userSelect: 'none',
             flexShrink: 0,
+            position: 'relative',
           }}
         >
+          {/* Android grab pill indicator at top center */}
+          {isAndroid && (
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 5,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                width: 34,
+                height: 3.5,
+                borderRadius: 99,
+                background: 'var(--hud-border-strong)',
+              }}
+            />
+          )}
+
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <GripHorizontal size={15} style={{ color: 'var(--hud-muted)', flexShrink: 0 }} />
             <span className="hud-pulse-dot" />
@@ -463,6 +488,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
 
         {/* 2. Focused Body */}
         <div
+          className="hud-scroll"
           style={{
             flex: 1,
             padding: 12,
@@ -495,16 +521,18 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
             {notes.map((item) => (
               <div
                 key={item.id}
+                className="hud-anim-note"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 8,
-                  padding: '7px 9px',
-                  borderRadius: 8,
+                  padding: '7px 10px',
+                  borderRadius: 'var(--hud-radius-card)',
                   background: 'var(--hud-card)',
                   border: '1px solid var(--hud-border)',
                   fontSize: 12.5,
+                  transition: 'border-radius var(--hud-spring-duration) var(--hud-spring), background 180ms ease',
                 }}
               >
                 <button
@@ -568,7 +596,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           <button
             type="button"
             className="hud-btn"
-            style={{ padding: '4px 8px', fontSize: 11.5 }}
+            style={{ padding: '4px 9px', fontSize: 11.5 }}
             onClick={() => {
               onDockSideChange('right');
               onDisplayStateChange('docked');
@@ -578,7 +606,6 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
             Dock Edge
           </button>
 
-          {/* Generous >= 20x20px corner resize hit target */}
           <div
             role="separator"
             aria-label="Resize floating window"
@@ -588,8 +615,8 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
             onPointerUp={handleResizePointerUp}
             style={{
               position: 'absolute',
-              right: 2,
-              bottom: 2,
+              right: 4,
+              bottom: 4,
               width: 22,
               height: 22,
               cursor: 'nwse-resize',
